@@ -28,5 +28,5 @@ text{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Libe
 <text x="142" y="244" class="m f" style="animation-delay:2.35s">optional start with Windows, hidden, re-applies the active profile</text>
 <rect x="30" y="269" width="10" height="10" rx="2" fill="#39d353" class="p" style="animation-delay:2.50s"/>
 <text x="50" y="278" class="b f" style="animation-delay:2.60s" font-size="14">native</text>
-<text x="142" y="278" class="m f" style="animation-delay:2.70s">plain Win32 controls, one dependency, 360 KB executable</text>
+<text x="142" y="278" class="m f" style="animation-delay:2.70s">plain Win32 controls, one dependency, 370 KB executable</text>
 </svg>

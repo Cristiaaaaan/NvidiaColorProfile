@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 use std::{env, fs};
 
+use crate::language::tr;
 use crate::nvidia::{self, Colors};
 
 /// Minimo e massimo di luminosità, contrasto, gamma e vividezza: gli stessi dei cursori del pannello NVIDIA.
@@ -40,17 +41,17 @@ pub fn display_value(slider: usize, value: i32) -> String {
     }
 }
 
-fn file(name: &str) -> PathBuf {
+pub fn file(name: &str) -> PathBuf {
     PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default()).join("NvidiaColorProfile").join(name)
 }
 
 /// Scrive accanto e poi rinomina: un'interruzione non lascia mai un file a metà.
-fn save(name: &str, text: &str) -> Result<(), String> {
+pub fn save(name: &str, text: &str) -> Result<(), String> {
     let (path, temporary) = (file(name), file("salvataggio.tmp"));
     fs::create_dir_all(file(""))
         .and_then(|_| fs::write(&temporary, text))
         .and_then(|_| fs::rename(&temporary, &path))
-        .map_err(|e| format!("Non riesco a salvare {}: {e}", path.display()))
+        .map_err(|e| tr!("Non riesco a salvare {}: {e}", "Cannot save {}: {e}", "No se puede guardar {}: {e}", path.display()))
 }
 
 impl Config {
@@ -63,7 +64,7 @@ impl Config {
         fs::read_to_string(&path)
             .map_err(|e| e.to_string())
             .and_then(|text| Config::parse(&text))
-            .map_err(|e| format!("Non riesco a leggere {}\n\n{e}", path.display()))
+            .map_err(|e| tr!("Non riesco a leggere {}\n\n{e}", "Cannot read {}\n\n{e}", "No se puede leer {}\n\n{e}", path.display()))
     }
 
     pub fn save(&self) -> Result<(), String> {
@@ -84,14 +85,14 @@ impl Config {
         let first = lines.next().unwrap_or_default();
         let (cycle_key, monitor) = first.split_once('\t').unwrap_or((first, "0")); // la 1.0 non salvava il monitor
         let (Ok(cycle_key), Ok(monitor)) = (cycle_key.parse(), monitor.parse()) else {
-            return Err("La prima riga non è valida.".into());
+            return Err(tr!("La prima riga non è valida.", "The first line is not valid.", "La primera línea no es válida."));
         };
         let profiles = lines
             .enumerate()
-            .map(|(i, line)| parse_profile(line).ok_or(format!("La riga {} non è valida.", i + 2)))
+            .map(|(i, line)| parse_profile(line).ok_or_else(|| tr!("La riga {} non è valida.", "Line {} is not valid.", "La línea {} no es válida.", i + 2)))
             .collect::<Result<Vec<_>, _>>()?;
         if profiles.is_empty() {
-            return Err("Non contiene nessun profilo.".into());
+            return Err(tr!("Non contiene nessun profilo.", "It contains no profiles.", "No contiene ningún perfil."));
         }
         Ok(Config { cycle_key, monitor, profiles })
     }
@@ -146,7 +147,7 @@ pub fn remove() -> Result<(), String> {
     let Some((before, _)) = active() else { return Ok(()) };
     let (display, colors) = parse_before(&before)?;
     nvidia::write(display, &colors)?;
-    fs::remove_file(file(ACTIVE)).map_err(|e| format!("Non riesco a eliminare {ACTIVE}: {e}"))
+    fs::remove_file(file(ACTIVE)).map_err(|e| tr!("Non riesco a eliminare {ACTIVE}: {e}", "Cannot delete {ACTIVE}: {e}", "No se puede eliminar {ACTIVE}: {e}"))
 }
 
 fn parse_before(text: &str) -> Result<(u32, Colors), String> {
@@ -154,7 +155,7 @@ fn parse_before(text: &str) -> Result<(u32, Colors), String> {
     let colors: Vec<i32> = colors.split(' ').filter_map(|c| c.parse().ok()).collect();
     match (display.parse(), colors.try_into()) {
         (Ok(display), Ok(colors)) => Ok((display, colors)),
-        _ => Err(format!("{} non è valido.", file(ACTIVE).display())),
+        _ => Err(tr!("{} non è valido.", "{} is not valid.", "{} no es válido.", file(ACTIVE).display())),
     }
 }
 

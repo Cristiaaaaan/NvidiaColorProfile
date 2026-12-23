@@ -16,6 +16,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::BOOL;
 use windows_sys::{s, w};
 
+use crate::language::tr;
+
 /// Luminosità RGB, contrasto RGB, gamma RGB (100 = neutro) e vividezza (0-100).
 pub type Colors = [i32; 10];
 
@@ -66,10 +68,14 @@ fn load() -> Option<QueryInterface> {
 
 fn function(id: u32) -> Result<*const c_void, String> {
     static QUERY: LazyLock<Option<QueryInterface>> = LazyLock::new(load);
-    let query = QUERY.ok_or("Driver NVIDIA non trovato.")?;
+    let query = QUERY.ok_or_else(|| tr!("Driver NVIDIA non trovato.", "NVIDIA driver not found.", "No se encuentra el controlador de NVIDIA."))?;
     let function = unsafe { query(id) };
     if function.is_null() {
-        return Err(format!("Funzione NVAPI {id:#010X} assente in questo driver."));
+        return Err(tr!(
+            "Funzione NVAPI {id:#010X} assente in questo driver.",
+            "NVAPI function {id:#010X} is missing in this driver.",
+            "Falta la función NVAPI {id:#010X} en este controlador."
+        ));
     }
     Ok(function)
 }
@@ -82,7 +88,8 @@ fn check(status: i32) -> Result<(), String> {
     let message: unsafe extern "C" fn(i32, *mut u8) -> i32 = unsafe { transmute(function(0x6C2D048C)?) };
     unsafe { message(status, text.as_mut_ptr()) };
     let text = String::from_utf8_lossy(&text);
-    Err(format!("Il driver NVIDIA ha risposto: {}", text.trim_end_matches('\0')))
+    let text = text.trim_end_matches('\0');
+    Err(tr!("Il driver NVIDIA ha risposto: {text}", "The NVIDIA driver replied: {text}", "El controlador de NVIDIA respondió: {text}"))
 }
 
 pub struct Monitor {
@@ -101,7 +108,11 @@ pub fn monitors() -> Result<Vec<Monitor>, String> {
         let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
         let status = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &mut path_count, paths.as_mut_ptr(), &mut mode_count, modes.as_mut_ptr(), null_mut());
         if status != ERROR_SUCCESS {
-            return Err(format!("Windows non elenca i monitor (errore {status})."));
+            return Err(tr!(
+                "Windows non elenca i monitor (errore {status}).",
+                "Windows does not list the monitors (error {status}).",
+                "Windows no muestra la lista de monitores (error {status})."
+            ));
         }
         let mut monitors = Vec::new();
         for path in &paths[..path_count as usize] {
@@ -140,7 +151,13 @@ pub fn monitors() -> Result<Vec<Monitor>, String> {
 /// Il monitor con questo id; 0 è quello principale.
 pub fn monitor(id: u32) -> Result<Monitor, String> {
     let wanted = |m: &Monitor| if id == 0 { m.primary } else { m.id == id };
-    monitors()?.into_iter().find(wanted).ok_or("Il monitor scelto non è collegato alla scheda NVIDIA.".into())
+    monitors()?.into_iter().find(wanted).ok_or_else(|| {
+        tr!(
+            "Il monitor scelto non è collegato alla scheda NVIDIA.",
+            "The chosen monitor is not connected to the NVIDIA card.",
+            "El monitor elegido no está conectado a la tarjeta NVIDIA."
+        )
+    })
 }
 
 fn vibrance(display: u32) -> Result<(*mut c_void, Vibrance), String> {
@@ -179,7 +196,11 @@ pub fn read(display: u32) -> Result<Colors, String> {
         };
         // Se non c'è, il pannello usa il valore neutro.
         if status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND {
-            return Err(format!("Non riesco a leggere le impostazioni NVIDIA (errore {status})."));
+            return Err(tr!(
+                "Non riesco a leggere le impostazioni NVIDIA (errore {status}).",
+                "Cannot read the NVIDIA settings (error {status}).",
+                "No se puede leer la configuración de NVIDIA (error {status})."
+            ));
         }
     }
     colors[9] = vibrance(display)?.1.current;
@@ -205,7 +226,11 @@ pub fn write(display: u32, colors: &Colors) -> Result<(), String> {
     for (name, value) in values {
         let status = unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, path.as_ptr(), name.as_ptr(), REG_DWORD, (&raw const value).cast(), 4) };
         if status != ERROR_SUCCESS {
-            return Err(format!("Non riesco a scrivere le impostazioni NVIDIA (errore {status})."));
+            return Err(tr!(
+                "Non riesco a scrivere le impostazioni NVIDIA (errore {status}).",
+                "Cannot write the NVIDIA settings (error {status}).",
+                "No se puede escribir la configuración de NVIDIA (error {status})."
+            ));
         }
     }
     thread::spawn(reload_open_panel);

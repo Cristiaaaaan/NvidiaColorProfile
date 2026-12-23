@@ -19,12 +19,13 @@ use windows_sys::core::PCWSTR;
 use windows_sys::w;
 
 use crate::draw;
+use crate::language::tr;
 use crate::nvidia::wide;
 use crate::paint::{self, *};
 use crate::profiles::{self, Config, RANGES};
 use crate::scene::Scene;
 use crate::shell;
-use crate::ui::{App, client};
+use crate::ui::{App, client, set_text};
 
 pub const NAME: PCWSTR = w!("NvidiaColorProfile");
 
@@ -41,6 +42,7 @@ pub const MESSAGE: i32 = 108;
 pub const SLIDER: i32 = 110;
 pub const MONITOR: i32 = 120;
 pub const STARTUP: i32 = 121;
+pub const LANGUAGE: i32 = 122;
 const LABEL: i32 = 130;
 pub const SECTION: i32 = 131;
 
@@ -65,6 +67,8 @@ pub const SMALL: usize = 1;
 
 pub struct Child {
     pub window: HWND,
+    /// Il testo nella lingua scelta; None se dipende da altro e lo scrive `ui.rs`.
+    text: Option<fn() -> String>,
     place: [i32; 4],
     font: usize,
     /// Lascia vedere lo sfondo, quindi va ridisegnato quando si muove.
@@ -163,37 +167,46 @@ pub fn run(config: Config, background: bool) {
 
 fn create_children(parent: HWND) -> Vec<Child> {
     let mut children = Vec::new();
-    let mut add = |class: PCWSTR, text: &str, style: u32, id: i32, place: [i32; 4], font: usize| unsafe {
+    let mut add = |class: PCWSTR, text: Option<fn() -> String>, style: u32, id: i32, place: [i32; 4], font: usize| unsafe {
         let style = WS_CHILD | WS_VISIBLE | style;
-        let window = CreateWindowExW(0, class, wide(text).as_ptr(), style, 0, 0, 0, 0, parent, id as HMENU, null_mut(), null());
+        let name = wide(&text.map_or(String::new(), |text| text()));
+        let window = CreateWindowExW(0, class, name.as_ptr(), style, 0, 0, 0, 0, parent, id as HMENU, null_mut(), null());
         if class != WC_EDITW {
             SetWindowSubclass(window, Some(control_proc), 0, 0);
         }
         let see_through = class == WC_STATICW || matches!(id, LIST | STARTUP);
-        children.push(Child { window, place, font, see_through });
+        children.push(Child { window, text, place, font, see_through });
         window
     };
     // L'ordine è quello del tasto Tab; ogni etichetta precede il controllo che descrive.
     let button = WS_TABSTOP | BS_OWNERDRAW as u32;
     let list = WS_TABSTOP | WS_VSCROLL | (LBS_NOTIFY | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOINTEGRALHEIGHT) as u32;
-    add(WC_STATICW, "Profili", 0, SECTION, [76, 14, 204, 18], BODY);
-    let list = add(WC_LISTBOXW, "", list, LIST, [70, 38, 216, 6 * ITEM_HEIGHT], BODY);
-    add(WC_BUTTONW, "Nuovo profilo", button, CREATE, [76, 214, 204, 28], BODY);
-    add(WC_STATICW, "Impostazioni", 0, SECTION, [76, 262, 204, 18], BODY);
-    add(WC_STATICW, "Monitor", 0, LABEL, [76, 284, 204, 18], BODY);
-    add(WC_BUTTONW, "", button, MONITOR, [76, 304, 204, 28], BODY);
-    add(WC_STATICW, "Tasto profilo successivo", 0, LABEL, [76, 340, 204, 18], BODY);
-    add(WC_BUTTONW, "", button, CYCLE, [76, 360, 204, 28], BODY);
-    add(WC_BUTTONW, "Apri all'avvio di Windows", WS_TABSTOP | BS_CHECKBOX as u32, STARTUP, [76, 400, 204, 20], BODY);
+    add(WC_STATICW, Some(|| tr!("Profili", "Profiles", "Perfiles")), 0, SECTION, [76, 14, 204, 18], BODY);
+    let list = add(WC_LISTBOXW, None, list, LIST, [70, 38, 216, 6 * ITEM_HEIGHT], BODY);
+    add(WC_BUTTONW, Some(|| tr!("Nuovo profilo", "New profile", "Nuevo perfil")), button, CREATE, [76, 214, 204, 28], BODY);
+    add(WC_STATICW, Some(|| tr!("Impostazioni", "Settings", "Ajustes")), 0, SECTION, [76, 262, 204, 18], BODY);
+    add(WC_STATICW, Some(|| "Monitor".into()), 0, LABEL, [76, 284, 204, 18], BODY);
+    add(WC_BUTTONW, None, button, MONITOR, [76, 304, 204, 28], BODY);
+    add(WC_STATICW, Some(|| tr!("Tasto profilo successivo", "Next profile key", "Tecla de perfil siguiente")), 0, LABEL, [76, 340, 204, 18], BODY);
+    add(WC_BUTTONW, None, button, CYCLE, [76, 360, 204, 28], BODY);
+    let check = WS_TABSTOP | BS_CHECKBOX as u32;
+    add(WC_BUTTONW, Some(|| tr!("Apri all'avvio di Windows", "Start with Windows", "Iniciar con Windows")), check, STARTUP, [76, 400, 204, 20], BODY);
+    add(WC_BUTTONW, Some(|| tr!("IT", "EN", "ES")), button, LANGUAGE, [8, 396, 40, 28], BODY);
 
-    add(WC_STATICW, "Nome", 0, SECTION, [320, 14, 200, 18], BODY);
-    let name = add(WC_EDITW, "", WS_TABSTOP | ES_AUTOHSCROLL as u32, NAME_EDIT, [328, 43, 306, 18], BODY);
-    add(WC_BUTTONW, "", button, DELETE, [650, 38, 90, 28], BODY);
-    add(WC_STATICW, "Colori", 0, SECTION, [320, 82, 200, 18], BODY);
-    for (i, label) in ["Luminosità", "Contrasto", "Gamma", "Vividezza digitale"].into_iter().enumerate() {
+    add(WC_STATICW, Some(|| tr!("Nome", "Name", "Nombre")), 0, SECTION, [320, 14, 200, 18], BODY);
+    let name = add(WC_EDITW, None, WS_TABSTOP | ES_AUTOHSCROLL as u32, NAME_EDIT, [328, 43, 306, 18], BODY);
+    add(WC_BUTTONW, None, button, DELETE, [650, 38, 90, 28], BODY);
+    add(WC_STATICW, Some(|| tr!("Colori", "Colors", "Colores")), 0, SECTION, [320, 82, 200, 18], BODY);
+    let sliders: [fn() -> String; 4] = [
+        || tr!("Luminosità", "Brightness", "Brillo"),
+        || tr!("Contrasto", "Contrast", "Contraste"),
+        || "Gamma".into(),
+        || tr!("Vividezza digitale", "Digital vibrance", "Digital Vibrance"),
+    ];
+    for (i, label) in sliders.into_iter().enumerate() {
         let (id, y) = (i as i32, 104 + 50 * i as i32);
-        add(WC_STATICW, label, 0, LABEL, [320, y, 250, 18], BODY);
-        let slider = add(TRACKBAR_CLASSW, label, WS_TABSTOP | (TBS_HORZ | TBS_NOTICKS) as u32, SLIDER + id, [320, y + 20, 420, 20], BODY);
+        add(WC_STATICW, Some(label), 0, LABEL, [320, y, 250, 18], BODY);
+        let slider = add(TRACKBAR_CLASSW, Some(label), WS_TABSTOP | (TBS_HORZ | TBS_NOTICKS) as u32, SLIDER + id, [320, y + 20, 420, 20], BODY);
         let (min, max) = RANGES[i];
         unsafe {
             SendMessageW(slider, TBM_SETRANGEMIN, 0, min as LPARAM);
@@ -201,11 +214,11 @@ fn create_children(parent: HWND) -> Vec<Child> {
             SendMessageW(slider, TBM_SETPAGESIZE, 0, ((max - min) / 10) as LPARAM);
         }
     }
-    add(WC_STATICW, "Tasto rapido", 0, LABEL, [320, 321, 200, 18], BODY);
-    add(WC_BUTTONW, "", button, KEY, [600, 316, 140, 28], BODY);
-    add(WC_STATICW, "", 0, MESSAGE, [320, 358, 420, 18], SMALL);
-    add(WC_BUTTONW, "Salva", button, SAVE, [320, 386, 110, 34], BODY);
-    add(WC_BUTTONW, "", button, TOGGLE, [438, 386, 302, 34], BODY);
+    add(WC_STATICW, Some(|| tr!("Tasto rapido", "Hotkey", "Tecla rápida")), 0, LABEL, [320, 321, 200, 18], BODY);
+    add(WC_BUTTONW, None, button, KEY, [600, 316, 140, 28], BODY);
+    add(WC_STATICW, None, 0, MESSAGE, [320, 358, 420, 18], SMALL);
+    add(WC_BUTTONW, Some(|| tr!("Salva", "Save", "Guardar")), button, SAVE, [320, 386, 110, 34], BODY);
+    add(WC_BUTTONW, None, button, TOGGLE, [438, 386, 302, 34], BODY);
     unsafe {
         SetWindowTheme(list, w!("DarkMode_Explorer"), null());
         SendMessageW(name, EM_SETLIMITTEXT, 40, 0);
@@ -227,6 +240,17 @@ impl App {
             }
         }
         self.send(LIST, LB_SETITEMHEIGHT, 0, self.px(ITEM_HEIGHT) as isize);
+        self.show_scene();
+    }
+
+    /// Riscrive tutto nella lingua appena scelta, tranne quello che aggiorna già `refresh`.
+    pub fn translate(&self) {
+        for child in &self.children {
+            if let Some(text) = child.text {
+                set_text(child.window, &text());
+            }
+        }
+        self.show_monitor();
         self.show_scene();
     }
 
@@ -296,7 +320,8 @@ impl App {
                 let mut cursor = POINT::default();
                 GetCursorPos(&mut cursor);
                 SetForegroundWindow(self.window); // altrimenti il menu non si chiude cliccando altrove
-                match shell::menu(self.window, &[("Apri".into(), false), ("Esci".into(), false)], cursor) {
+                let entries = [tr!("Apri", "Open", "Abrir"), tr!("Esci", "Exit", "Salir")].map(|text| (text, false));
+                match shell::menu(self.window, &entries, cursor) {
                     Some(0) => self.open(),
                     Some(_) => {
                         DestroyWindow(self.window);
@@ -391,7 +416,7 @@ unsafe extern "system" fn control_proc(control: HWND, message: u32, wparam: WPAR
                 return 0;
             }
             // Il controllo ridisegnerebbe subito il testo a modo suo.
-            WM_SETTEXT if is_label => {
+            WM_SETTEXT if is_label || id == STARTUP => {
                 let result = DefWindowProcW(control, message, wparam, lparam);
                 app.show_scene();
                 return result;

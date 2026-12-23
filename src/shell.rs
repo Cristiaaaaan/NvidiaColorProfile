@@ -12,6 +12,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 use windows_sys::core::PCWSTR;
 use windows_sys::w;
 
+use crate::language::tr;
 use crate::nvidia::wide;
 use crate::window::NAME;
 
@@ -68,7 +69,7 @@ pub fn menu(owner: HWND, entries: &[(String, bool)], at: POINT) -> Option<usize>
 const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 
 fn startup_command() -> Result<String, String> {
-    let program = env::current_exe().map_err(|e| format!("Non trovo il programma: {e}"))?;
+    let program = env::current_exe().map_err(|e| tr!("Non trovo il programma: {e}", "Cannot find the program: {e}", "No se encuentra el programa: {e}"))?;
     Ok(format!("\"{}\" {BACKGROUND}", program.display()))
 }
 
@@ -90,6 +91,10 @@ pub fn set_start_with_windows(on: bool) -> Result<(), String> {
     };
     match status {
         ERROR_SUCCESS => Ok(()),
-        _ => Err(format!("Non riesco a cambiare l'avvio automatico (errore {status}).")),
+        _ => Err(tr!(
+            "Non riesco a cambiare l'avvio automatico (errore {status}).",
+            "Cannot change the automatic start (error {status}).",
+            "No se puede cambiar el inicio automático (error {status})."
+        )),
     }
 }

@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod draw;
+mod language;
 mod nvidia;
 mod paint;
 mod profiles;
@@ -27,6 +28,7 @@ fn main() {
             }
             return;
         }
+        language::load();
         match profiles::Config::load() {
             Ok(config) => window::run(config, background),
             Err(error) => {

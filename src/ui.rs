@@ -9,6 +9,7 @@ use windows_sys::Win32::UI::Controls::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+use crate::language::{self, LANGUAGES, tr};
 use crate::nvidia::{self, Monitor, wide};
 use crate::paint::*;
 use crate::profiles::{self, Config, Profile, RANGES};
@@ -126,14 +127,16 @@ impl App {
         };
         for (id, key) in [(KEY, form.key), (CYCLE, cycle_key)] {
             let text = match key {
-                _ if self.capturing.get() == id => "Premi un tasto…".into(),
-                0 => "Imposta tasto".into(),
+                _ if self.capturing.get() == id => tr!("Premi un tasto…", "Press a key…", "Pulsa una tecla…"),
+                0 => tr!("Imposta tasto", "Set key", "Asignar tecla"),
                 _ => key_name(key),
             };
             set_text(self.item(id), &text);
         }
-        set_text(self.item(DELETE), if self.confirming_delete.get() { "Confermi?" } else { "Elimina" });
-        set_text(self.item(TOGGLE), if self.selected_is_active() { "Rimuovi" } else { "Avvia" });
+        let delete = if self.confirming_delete.get() { tr!("Confermi?", "Confirm?", "¿Seguro?") } else { tr!("Elimina", "Delete", "Eliminar") };
+        set_text(self.item(DELETE), &delete);
+        let toggle = if self.selected_is_active() { tr!("Rimuovi", "Remove", "Quitar") } else { tr!("Avvia", "Apply", "Aplicar") };
+        set_text(self.item(TOGGLE), &toggle);
         self.enable(SAVE, changed);
         self.enable(DELETE, count > 1);
     }
@@ -183,7 +186,7 @@ impl App {
         profile.key = 0;
         let last = self.config.borrow().profiles.len();
         let taken = |name: &String| self.config.borrow().profiles.iter().any(|p| p.name == *name);
-        profile.name = (last + 1..).map(|n| format!("Profilo {n}")).find(|name| !taken(name)).unwrap_or_default();
+        profile.name = (last + 1..).map(|n| tr!("Profilo {n}", "Profile {n}", "Perfil {n}")).find(|name| !taken(name)).unwrap_or_default();
         self.change(|config| config.profiles.push(profile))?;
         self.fill_list();
         self.select(last);
@@ -214,17 +217,22 @@ impl App {
                 return Ok(());
             }
             if form.name.is_empty() {
-                return Err("Dai un nome al profilo.".into());
+                return Err(tr!("Dai un nome al profilo.", "Give the profile a name.", "Ponle un nombre al perfil."));
             }
             if others().any(|p| p.name == form.name) {
-                return Err(format!("Esiste già un profilo \"{}\".", form.name));
+                return Err(tr!("Esiste già un profilo \"{}\".", "A profile \"{}\" already exists.", "Ya existe un perfil \"{}\".", form.name));
             }
             if form.key != 0 {
                 if let Some(owner) = others().find(|p| p.key == form.key) {
-                    return Err(format!("{} è già il tasto di \"{}\".", key_name(form.key), owner.name));
+                    return Err(key_taken(form.key, owner));
                 }
                 if form.key == config.cycle_key {
-                    return Err(format!("{} è già il tasto del profilo successivo.", key_name(form.key)));
+                    return Err(tr!(
+                        "{} è già il tasto del profilo successivo.",
+                        "{} is already the next profile key.",
+                        "{} ya es la tecla del perfil siguiente.",
+                        key_name(form.key)
+                    ));
                 }
             }
         }
@@ -255,17 +263,31 @@ impl App {
 
     pub fn show_monitor(&self) {
         let chosen = self.config.borrow().monitor;
-        set_text(self.item(MONITOR), &nvidia::monitor(chosen).map_or("Non collegato".into(), |m| label(&m)));
+        let missing = |_| tr!("Non collegato", "Not connected", "No conectado");
+        set_text(self.item(MONITOR), &nvidia::monitor(chosen).map_or_else(missing, |m| label(&m)));
+    }
+
+    /// Il menu a tendina di un pulsante.
+    fn drop_down(&self, id: i32, entries: &[(String, bool)]) -> Option<usize> {
+        let button = self.item(id);
+        let mut corner = POINT { x: 0, y: client(button).bottom };
+        unsafe { ClientToScreen(button, &mut corner) };
+        shell::menu(self.window, entries, corner)
+    }
+
+    fn choose_language(&self) -> Result<(), String> {
+        let entries: Vec<_> = LANGUAGES.iter().enumerate().map(|(i, (_, name))| (name.to_string(), i == language::current())).collect();
+        let Some(index) = self.drop_down(LANGUAGE, &entries) else { return Ok(()) };
+        language::choose(index)?;
+        self.translate();
+        Ok(())
     }
 
     fn choose_monitor(&self) -> Result<(), String> {
         let monitors = nvidia::monitors()?;
         let chosen = self.config.borrow().monitor;
         let entries: Vec<_> = monitors.iter().map(|m| (label(m), if chosen == 0 { m.primary } else { m.id == chosen })).collect();
-        let button = self.item(MONITOR);
-        let mut corner = POINT { x: 0, y: client(button).bottom };
-        unsafe { ClientToScreen(button, &mut corner) };
-        let Some(index) = shell::menu(self.window, &entries, corner) else { return Ok(()) };
+        let Some(index) = self.drop_down(MONITOR, &entries) else { return Ok(()) };
 
         // Il monitor lasciato torna ai suoi colori, il profilo passa su quello nuovo.
         let active = profiles::active_name();
@@ -290,7 +312,7 @@ impl App {
     /// Vale per tutti i profili, quindi si salva subito.
     fn set_cycle_key(&self, key: u32) -> Result<(), String> {
         if let Some(owner) = self.config.borrow().profiles.iter().find(|p| key != 0 && p.key == key) {
-            return Err(format!("{} è già il tasto di \"{}\".", key_name(key), owner.name));
+            return Err(key_taken(key, owner));
         }
         self.change(|config| config.cycle_key = key)?;
         self.register_keys()
@@ -311,7 +333,10 @@ impl App {
                 }
             }
         }
-        if busy.is_empty() { Ok(()) } else { Err(format!("Già usati da un altro programma: {}", busy.join(", "))) }
+        if busy.is_empty() {
+            return Ok(());
+        }
+        Err(tr!("Già usati da un altro programma: {}", "Already used by another program: {}", "Ya en uso por otro programa: {}", busy.join(", ")))
     }
 
     pub fn hotkey(&self, id: i32) {
@@ -348,7 +373,7 @@ impl App {
     fn start_capture(&self, id: i32) {
         self.perform(|_| Ok(()));
         self.capturing.set(id);
-        self.show_message("Esc annulla, Canc toglie il tasto.", false);
+        self.show_message(&tr!("Esc annulla, Canc toglie il tasto.", "Esc cancels, Del clears the key.", "Esc cancela, Supr quita la tecla."), false);
         self.refresh();
     }
 
@@ -362,6 +387,7 @@ impl App {
             NAME_EDIT if code == EN_CHANGE as u32 => self.refresh(),
             NAME_EDIT if code == EN_SETFOCUS as u32 || code == EN_KILLFOCUS as u32 => self.show_scene(),
             MONITOR if clicked => self.perform(App::choose_monitor),
+            LANGUAGE if clicked => self.perform(App::choose_language),
             STARTUP if clicked => self.perform(App::toggle_startup),
             CREATE if clicked => self.perform(App::create),
             DELETE if clicked && self.confirming_delete.get() => self.perform(App::delete),
@@ -415,7 +441,11 @@ impl App {
 }
 
 fn label(monitor: &Monitor) -> String {
-    format!("{}{}", monitor.name, if monitor.primary { " (principale)" } else { "" })
+    if monitor.primary { tr!("{} (principale)", "{} (primary)", "{} (principal)", monitor.name) } else { monitor.name.clone() }
+}
+
+fn key_taken(key: u32, owner: &Profile) -> String {
+    tr!("{} è già il tasto di \"{}\".", "{} is already the key of \"{}\".", "{} ya es la tecla de \"{}\".", key_name(key), owner.name)
 }
 
 pub fn client(window: HWND) -> RECT {
@@ -430,7 +460,7 @@ pub fn get_text(window: HWND) -> String {
     String::from_utf16_lossy(&buffer[..length as usize])
 }
 
-fn set_text(window: HWND, text: &str) {
+pub fn set_text(window: HWND, text: &str) {
     if get_text(window) != text {
         unsafe { SetWindowTextW(window, wide(text).as_ptr()) };
     }
@@ -438,9 +468,9 @@ fn set_text(window: HWND, text: &str) {
 
 pub fn key_name(key: u32) -> String {
     let mut name = String::new();
-    for (flag, label) in [(MOD_CONTROL, "Ctrl+"), (MOD_ALT, "Alt+"), (MOD_SHIFT, "Maiusc+")] {
+    for (flag, label) in [(MOD_CONTROL, "Ctrl+".into()), (MOD_ALT, "Alt+".into()), (MOD_SHIFT, tr!("Maiusc+", "Shift+", "Mayús+"))] {
         if key >> 16 & flag != 0 {
-            name += label;
+            name += &label;
         }
     }
     let mut buffer = [0u16; 32];
@@ -450,7 +480,7 @@ pub fn key_name(key: u32) -> String {
         GetKeyNameTextW(((scan & 0xFF) << 16 | extended << 24) as i32, buffer.as_mut_ptr(), buffer.len() as i32)
     };
     match length {
-        0 => name + &format!("Tasto {}", key & 0xFFFF),
+        0 => name + &tr!("Tasto {}", "Key {}", "Tecla {}", key & 0xFFFF),
         _ => name + &String::from_utf16_lossy(&buffer[..length as usize]),
     }
 }
