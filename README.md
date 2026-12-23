@@ -44,3 +44,7 @@ Not affiliated with NVIDIA.
 ## Author
 
 - [@Cristiaaaaan](https://github.com/Cristiaaaaan)
+
+## License
+
+GPL-3.0-or-later; see [LICENSE](LICENSE). The gamma call and the color curve come from nvBrightness, Copyright © 2025 Pete Batard, under the same license.
